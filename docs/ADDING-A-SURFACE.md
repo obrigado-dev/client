@@ -176,8 +176,11 @@ elsewhere decide whether it works there:
   front of whatever the developer is doing, on every render.
 - **`splitCommand`** from `@obrigado/surface` for a configured command, never a shell. It keeps a
   Windows path's backslashes, which a POSIX split drops.
-- **`installedRendererPaths`** when PATH has no `obrigado`. install.ps1, like install.sh, says how
-  to put its folder on PATH and does not do it.
+- **`installedStatuslineArgv`** around `statuslineArgv`, never a bare `obrigado` of your own. On
+  Windows a release is a script and Bun's signed `bun.exe` (A56), since Smart App Control blocks
+  the compiled program, and the `obrigado` on PATH there is a `.cmd` launcher that a spawn with no
+  shell cannot start. That function names the two files where they are installed, and otherwise
+  the program on PATH or where the installers put it (A46).
 
 ## Before you open the PR
 

@@ -228,6 +228,74 @@ export function installedRendererPaths(
 }
 
 /**
+ * The renderer where install.ps1 puts it since A56, as the two files that start it: Bun's own
+ * `bun.exe`, and the CLI as `obrigado.js`, in `obrigado-runtime` beside the launchers.
+ *
+ * Windows only. The compiled `obrigado.exe` carries no signature Windows knows, and Smart App
+ * Control blocks it; Bun's own program is signed, and runs the script. The `obrigado` on PATH
+ * there is a `.cmd` launcher for a person's shell, which a host that spawns with no shell cannot
+ * start, so the folders on PATH are looked in too, after the one named for the install.
+ */
+export function installedRendererScripts(
+  env: Readonly<Record<string, string | undefined>>,
+  platform: string,
+): (readonly [runtime: string, script: string])[] {
+  if (platform !== "win32") return [];
+  const set = (name: string): string[] => {
+    // Windows reads its variables without regard to case, and a plain object does not.
+    const key = Object.keys(env).find((candidate) => candidate.toLowerCase() === name);
+    const value = key === undefined ? undefined : env[key];
+    return value === undefined || value === "" ? [] : [value];
+  };
+  const home = [...set("home"), ...set("userprofile")][0];
+  const dirs = [
+    ...set("obrigado_install_dir"),
+    ...set("path").flatMap((list) => list.split(";")),
+    ...(home === undefined ? [] : [`${home}\\.local\\bin`]),
+  ];
+  const seen = new Set<string>();
+  return dirs
+    .map((dir) => dir.replace(/[\\/]+$/u, ""))
+    .filter((dir) => dir !== "" && !seen.has(dir.toLowerCase()) && seen.add(dir.toLowerCase()))
+    .map((dir) => [`${dir}\\obrigado-runtime\\bun.exe`, `${dir}\\obrigado-runtime\\obrigado.js`]);
+}
+
+/** What a host knows of its machine, for `installedStatuslineArgv`. */
+export interface RendererMachine {
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly platform: string;
+  /** Whether a file is there. */
+  readonly exists: (path: string) => boolean;
+  /** Whether PATH has a program of this name that the host can start with no shell. */
+  readonly onPath: (name: string) => boolean;
+}
+
+/**
+ * `argv` from `statuslineArgv`, with `obrigado` replaced by what is installed on this machine.
+ *
+ * An override is left as it is. Otherwise, in order: a release that is a script (A56), by its
+ * runtime and its script; `obrigado` on PATH, by name; and the program where the installers put
+ * it, for a developer who never put that folder on PATH (A46). The script is first because
+ * where it is installed the name on PATH is its launcher, not a program. With none of them, the
+ * name, which fails to start and draws nothing.
+ */
+export function installedStatuslineArgv(
+  argv: readonly string[],
+  machine: RendererMachine,
+): string[] {
+  if (argv[0] !== "obrigado") return [...argv];
+  const script = installedRendererScripts(machine.env, machine.platform).find((pair) =>
+    pair.every((path) => machine.exists(path)),
+  );
+  if (script !== undefined) return [...script, ...argv.slice(1)];
+  if (machine.onPath("obrigado")) return [...argv];
+  const installed = installedRendererPaths(machine.env, machine.platform).find((path) =>
+    machine.exists(path),
+  );
+  return installed === undefined ? [...argv] : [installed, ...argv.slice(1)];
+}
+
+/**
  * The argv a host spawns to get its line.
  *
  * `obrigado` from PATH is the installed case. An override — a setting, an environment

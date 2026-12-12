@@ -106,7 +106,10 @@ version and its archives' digests are in `packages/client/src/release.ts` (`WIND
 together**, the digests from that Bun release's `SHASUMS256.txt`. The self-update replaces the
 script, and the runtime with it when a release ships another (`script-update.ts`). A host is given
 the two by path (`renderer-command.ts`, `self.ts`); the `obrigado.cmd` on PATH is for a person's
-shell. CI's `windows` job checks that Windows calls the runtime's signature valid, then drives the
+shell. A surface that starts the renderer itself finds the pair through `installedStatuslineArgv`
+in `@obrigado/surface`, so **the OpenCode plugin and `@obrigado/surface` need a release of their
+own** before OpenCode draws on a Windows install of this form; the VS Code extension and the
+JetBrains plugin ship in the CLI's release. CI's `windows` job checks that Windows calls the runtime's signature valid, then drives the
 pair as it drives the compiled binary.
 
 Bump `packages/client/package.json` and `CLIENT_VERSION` in `packages/client/src/version.ts`

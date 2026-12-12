@@ -34,7 +34,7 @@
  */
 import { existsSync } from "node:fs";
 
-import { installedRendererPaths, parseSponsored, statuslineArgv } from "@obrigado/surface";
+import { installedStatuslineArgv, parseSponsored, statuslineArgv } from "@obrigado/surface";
 import type { Sponsored, SponsoredSpan } from "@obrigado/surface";
 import type { TuiPluginApi, TuiPluginModule } from "@opencode-ai/plugin/tui";
 import type { JSX } from "@opentui/solid";
@@ -173,12 +173,15 @@ function runStyle(span: SponsoredSpan, ad: Sponsored, hovered = false): Record<s
  * way to develop this before the client is published.
  */
 function statuslineCommand(): readonly string[] {
-  const argv = statuslineArgv(AGENT, process.env["OBRIGADO_STATUSLINE_COMMAND"]);
-  if (argv[0] !== "obrigado" || Bun.which("obrigado") !== null) return argv;
-  const installed = installedRendererPaths(process.env, process.platform).find((path) =>
-    existsSync(path),
+  return installedStatuslineArgv(
+    statuslineArgv(AGENT, process.env["OBRIGADO_STATUSLINE_COMMAND"]),
+    {
+      env: process.env,
+      platform: process.platform,
+      exists: existsSync,
+      onPath: (name) => Bun.which(name) !== null,
+    },
   );
-  return installed === undefined ? argv : [installed, ...argv.slice(1)];
 }
 
 /**
