@@ -55,7 +55,8 @@ jobs:
   # runs on Windows, so this does: the tests whose subject is Windows where it is real (a binary
   # replaced while it runs, a chained status line in Git Bash, a tree killed with taskkill), then
   # the x64 build installed and rendered the way Claude Code renders a status line, through Git
-  # Bash, Windows PowerShell and PowerShell 7 (`scripts/windows-smoke.ps1`).
+  # Bash, Windows PowerShell and PowerShell 7 (`scripts/windows-smoke.ps1`). Both ways a release
+  # is built for Windows: the compiled binary, and the script with Bun's signed runtime (A56).
   windows:
     runs-on: windows-latest
     timeout-minutes: 20
@@ -86,6 +87,15 @@ jobs:
       - name: Install, render and uninstall, as Claude Code runs a status line
         shell: pwsh
         run: ./scripts/windows-smoke.ps1 -Binary dist/binaries/obrigado-windows-x64.exe
+
+      # The form install.ps1 installs (A56): the script, run by Bun's own signed program, which
+      # is what Smart App Control lets through where it blocks the compiled binary above.
+      - name: The same, as a script and its signed runtime
+        shell: pwsh
+        run: >-
+          ./scripts/windows-smoke.ps1
+          -Runtime dist/binaries/obrigado-runtime-windows-x64.exe
+          -Script dist/binaries/obrigado-windows-x64.js
 
   # The JetBrains plugin is Kotlin, so it has its own toolchain and its own job. `check` runs the
   # unit tests, including the vectors that hold its copy of `@obrigado/surface` to the TypeScript

@@ -19,9 +19,9 @@ this passes on every laptop and fails on every runner.
 
 | What | Where it goes | How | State |
 |---|---|---|---|
-| `@obrigado/surface` | npm | tag `surface-v<version>` → `publish.yml` publishes | 0.4.0 published: `splitCommand` keeps a Windows path whole, and `installedRendererPaths` (A46) |
-| `@obrigado/opencode-plugin` | npm | same (0.1.0 was published by hand; trusted publishing is set up) | 0.4.3: draws struck and dimmed runs (A52). 0.4.2: on Windows the renderer starts with its console hidden, and is found where the installers put it when PATH has none (A46). 0.4.1: one module OpenCode 1 and OpenCode 2 both load (A42), reporting the person's last typed message for the attention rule, and drawing a new line only after something happened in the session; a built `dist/tui.js`; pins surface's exact version |
-| `obrigado` CLI binaries | GitHub Releases, fetched by `install.sh`, and by `install.ps1` on Windows (A46) | tag `v<version>` → `release.yml` | 0.3.22: Codex, through the status line provider Codex 0.171.0 added (A55). 0.3.21: `obrigado link` asks about the monthly summary email, and `obrigado link summary [off]` (A54). 0.3.20: strike and dim in every terminal host, and clickable lines in Pi (A52). 0.3.19 released: Antigravity CLI, Antigravity IDE and Kiro (A47); 0.3.17 was the first with Windows builds (A46) |
+| `@obrigado/surface` | npm | tag `surface-v<version>` → `publish.yml` publishes | 0.4.1: `installedStatuslineArgv`, which names the runtime and the script where Windows has them (A56). 0.4.0: `splitCommand` keeps a Windows path whole, and `installedRendererPaths` (A46) |
+| `@obrigado/opencode-plugin` | npm | same (0.1.0 was published by hand; trusted publishing is set up) | 0.4.4: starts the renderer as a script on Bun's runtime where Windows has it installed that way (A56). 0.4.3: draws struck and dimmed runs (A52). 0.4.2: on Windows the renderer starts with its console hidden, and is found where the installers put it when PATH has none (A46). 0.4.1: one module OpenCode 1 and OpenCode 2 both load (A42), reporting the person's last typed message for the attention rule, and drawing a new line only after something happened in the session; a built `dist/tui.js`; pins surface's exact version |
+| `obrigado` CLI binaries | GitHub Releases, fetched by `install.sh`, and by `install.ps1` on Windows (A46) | tag `v<version>` → `release.yml` | 0.3.23: on Windows, also a script and Bun's own signed runtime, which Smart App Control runs (A56). 0.3.22: Codex, through the status line provider Codex 0.171.0 added (A55). 0.3.21: `obrigado link` asks about the monthly summary email, and `obrigado link summary [off]` (A54). 0.3.20: strike and dim in every terminal host, and clickable lines in Pi (A52). 0.3.19 released: Antigravity CLI, Antigravity IDE and Kiro (A47); 0.3.17 was the first with Windows builds (A46) |
 | `@obrigado/client` and `@obrigado/client-<platform>` | npm: the same binaries, one package per platform, and a launcher that runs the one installed (A44) | the same tag → `release.yml`'s `npm` job, after the GitHub release; the first version by hand (`docs/PUBLISHING.md`) | 0.3.11 by hand; from 0.3.12 by `release.yml` |
 | VS Code extension (and Cursor, Antigravity IDE, Kiro) | each GitHub release; installed by `obrigado install --agent vscode\|cursor\|antigravity-ide\|kiro` (A40, A47) | built by `release.yml` with the binaries, stamped with the release version | Marketplace publisher `obrigado` unclaimed; see `docs/PUBLISHING.md` |
 | Chrome extension | GitHub ZIP releases, then Chrome Web Store | `browser-extension-v<version>` → `browser-release.yml`; first store submission manual, later updates through WXT and Chrome API v2 with GitHub OIDC | 0.1.0 prepared; store listing and Google/GitHub configuration still needed; see `docs/PUBLISHING.md` |
@@ -95,6 +95,22 @@ the asset's name (`binaryAsset` in `release.ts`). install.ps1, in the platform's
 out (`NOT_ON_NPM` in `npm-packages.ts`). CI's `windows` job runs the Windows-facing tests on Windows
 and drives the x64 build the way Claude Code does (`scripts/windows-smoke.ps1`), so a change to how
 the CLI spawns, renames or writes a path should be watched there before a tag.
+
+Windows as a script (A56): the same run also builds each Windows target as `obrigado-<target>.js`
+and `obrigado-runtime-<target>.exe`, and that pair is what install.ps1 installs. The compiled
+`.exe` is Bun with the code written into it, which ends Bun's Authenticode signature, and Smart App
+Control blocks a program that has none: the line is blank and nothing says why. The runtime is
+`bun.exe` from Bun's own release, byte for byte, so it keeps Bun's signature and runs there. Its
+version and its archives' digests are in `packages/client/src/release.ts` (`WINDOWS_RUNTIME`), and
+`build-binaries.test.ts` holds the version to `packageManager`: **a Bun upgrade changes all three
+together**, the digests from that Bun release's `SHASUMS256.txt`. The self-update replaces the
+script, and the runtime with it when a release ships another (`script-update.ts`). A host is given
+the two by path (`renderer-command.ts`, `self.ts`); the `obrigado.cmd` on PATH is for a person's
+shell. A surface that starts the renderer itself finds the pair through `installedStatuslineArgv`
+in `@obrigado/surface`, so **the OpenCode plugin and `@obrigado/surface` need a release of their
+own** before OpenCode draws on a Windows install of this form; the VS Code extension and the
+JetBrains plugin ship in the CLI's release. CI's `windows` job checks that Windows calls the runtime's signature valid, then drives the
+pair as it drives the compiled binary.
 
 Bump `packages/client/package.json` and `CLIENT_VERSION` in `packages/client/src/version.ts`
 together first (`version.test.ts` fails if they disagree). `release.yml` refuses a tag that is

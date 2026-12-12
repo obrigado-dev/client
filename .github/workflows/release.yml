@@ -60,7 +60,9 @@ jobs:
       - run: bun run check
 
       # One runner builds every platform: `bun build --compile` cross-compiles, so there is no
-      # matrix and no chance of five jobs disagreeing about which commit they built.
+      # matrix and no chance of five jobs disagreeing about which commit they built. Windows is
+      # also built as a script and Bun's own signed `bun.exe` (A56), which is downloaded from
+      # Bun's release here and held to the digests in `packages/client/src/release.ts`.
       - run: bun run build:binaries
 
       # The editor surfaces ship in the same release, stamped with its version, and their sums

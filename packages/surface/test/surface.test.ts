@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 
 import {
   installedRendererPaths,
+  installedRendererScripts,
+  installedStatuslineArgv,
   parseSponsored,
   splitCommand,
   statuslineArgv,
@@ -230,5 +232,89 @@ describe("installedRendererPaths", () => {
   test("is nothing where there is no home to look in", () => {
     expect(installedRendererPaths({ USERPROFILE: "C:\\Users\\jo" }, "linux")).toEqual([]);
     expect(installedRendererPaths({ HOME: "" }, "darwin")).toEqual([]);
+  });
+});
+
+/** A Windows machine with `files` on it, for `installedStatuslineArgv`. */
+const windows = (files: readonly string[], env: Record<string, string> = {}, onPath = false) => ({
+  env: { USERPROFILE: "C:\\Users\\Jo Doe", ...env },
+  platform: "win32",
+  exists: (path: string) => files.includes(path),
+  onPath: () => onPath,
+});
+
+/**
+ * A release that is a script (A56): what install.ps1 installs on Windows, where Smart App Control
+ * blocks the compiled binary. A host starts the runtime on the script itself.
+ */
+describe("installedStatuslineArgv", () => {
+  const ARGV = ["obrigado", "statusline", "--agent", "vscode", "--json"];
+  const BIN = "C:\\Users\\Jo Doe\\.local\\bin";
+  const SCRIPT = [`${BIN}\\obrigado-runtime\\bun.exe`, `${BIN}\\obrigado-runtime\\obrigado.js`];
+
+  test("starts the runtime on the script, even where PATH has the launcher's name", () => {
+    expect(installedStatuslineArgv(ARGV, windows(SCRIPT, {}, true))).toEqual([
+      ...SCRIPT,
+      "statusline",
+      "--agent",
+      "vscode",
+      "--json",
+    ]);
+  });
+
+  test("needs both files: a runtime with no script beside it is not an install", () => {
+    expect(installedStatuslineArgv(ARGV, windows([SCRIPT[0] ?? ""]))).toEqual(ARGV);
+  });
+
+  test("finds a script in a folder on PATH, however Windows spells the variable", () => {
+    const files = [
+      "D:\\tools\\obrigado-runtime\\bun.exe",
+      "D:\\tools\\obrigado-runtime\\obrigado.js",
+    ];
+
+    expect(
+      installedStatuslineArgv(ARGV, windows(files, { Path: "C:\\Windows;D:\\tools\\;" })).slice(
+        0,
+        2,
+      ),
+    ).toEqual(files);
+  });
+
+  test("looks in the folder named for the install before any other", () => {
+    expect(
+      installedRendererScripts(
+        { OBRIGADO_INSTALL_DIR: "E:\\o", PATH: "C:\\Windows;E:\\o", USERPROFILE: "C:\\Users\\jo" },
+        "win32",
+      ).map(([runtime]) => runtime),
+    ).toEqual([
+      "E:\\o\\obrigado-runtime\\bun.exe",
+      "C:\\Windows\\obrigado-runtime\\bun.exe",
+      "C:\\Users\\jo\\.local\\bin\\obrigado-runtime\\bun.exe",
+    ]);
+  });
+
+  test("is the compiled program as before where no script is installed", () => {
+    expect(installedStatuslineArgv(ARGV, windows([], {}, true))).toEqual(ARGV);
+    expect(installedStatuslineArgv(ARGV, windows([`${BIN}\\obrigado.exe`]))[0]).toBe(
+      `${BIN}\\obrigado.exe`,
+    );
+  });
+
+  test("is never a script anywhere but Windows", () => {
+    expect(installedRendererScripts({ HOME: "/home/jo", PATH: "/usr/bin" }, "linux")).toEqual([]);
+    expect(
+      installedStatuslineArgv(ARGV, {
+        env: { HOME: "/home/jo" },
+        platform: "linux",
+        exists: (path) => path === "/home/jo/.local/bin/obrigado",
+        onPath: () => false,
+      })[0],
+    ).toBe("/home/jo/.local/bin/obrigado");
+  });
+
+  test("leaves an override as it was given", () => {
+    const override = ["bun", "/x/cli.ts", "statusline"];
+
+    expect(installedStatuslineArgv(override, windows(SCRIPT))).toEqual(override);
   });
 });

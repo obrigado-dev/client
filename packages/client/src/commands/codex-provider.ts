@@ -23,7 +23,7 @@
  */
 import { readFileSync, existsSync } from "node:fs";
 import { homedir, hostname } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 
 import { ChainedProvider, stdioServerFrom } from "../codex-chain.ts";
 import { redrawFooter } from "../codex-footer.ts";
@@ -34,6 +34,7 @@ import { CODEX_CONFIG_PATH } from "../codex-statusline.ts";
 import { footerTree, lineNode, parseRenderedLine, validTree } from "../codex-tree.ts";
 import type { RenderedLine, UiNode } from "../codex-tree.ts";
 import { codexIntegration, readConfig } from "../config.ts";
+import { selfArgv } from "../self.ts";
 import { parseToml } from "../toml-edit.ts";
 
 /** A renderer that has printed nothing by now is not going to in time to matter. */
@@ -48,11 +49,6 @@ type Rendered =
   | { readonly kind: "none" }
   | { readonly kind: "failed" };
 
-/** Whether this module was loaded from a compiled binary, where the CLI is the program itself. */
-function isCompiledBinary(path = import.meta.path): boolean {
-  return path.includes("$bunfs") || path.includes("~BUN");
-}
-
 /**
  * The renderer as an argv: this same program, asked for `statusline`.
  *
@@ -64,12 +60,7 @@ function isCompiledBinary(path = import.meta.path): boolean {
  */
 function rendererArgv(env: Readonly<Record<string, string | undefined>>): string[] {
   const override = env["OBRIGADO_STATUSLINE_COMMAND"]?.trim() ?? "";
-  const base =
-    override.length > 0
-      ? override.split(/\s+/u)
-      : isCompiledBinary()
-        ? [process.execPath, "statusline"]
-        : [process.execPath, join(dirname(import.meta.path), "..", "cli.ts"), "statusline"];
+  const base = override.length > 0 ? override.split(/\s+/u) : [...selfArgv(), "statusline"];
   return [...base, "--agent", "codex", "--json"];
 }
 

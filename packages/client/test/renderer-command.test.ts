@@ -5,6 +5,7 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  asShellArgument,
   forShell,
   providerArgv,
   rendererCommand,
@@ -129,6 +130,86 @@ describe("the renderer command on Windows", () => {
     expect(
       forShell("/Users/Jo Doe/.local/bin/obrigado", { platform: "darwin", home: "/Users/Jo Doe" }),
     ).toBe("/Users/Jo Doe/.local/bin/obrigado");
+  });
+});
+
+/** What install.ps1 leaves under `dir`: the launcher on PATH, the runtime and the script. */
+const found = (dir: string) => ({
+  onPath: `${dir}\\obrigado.cmd`,
+  binary: `${dir}\\obrigado-runtime\\bun.exe`,
+  script: `${dir}\\obrigado-runtime\\obrigado.js`,
+  compiled: false,
+});
+
+/**
+ * A release that is a script (A56): Bun's own signed `bun.exe` and `obrigado.js`, where Smart App
+ * Control blocks the compiled binary. A host is given the two by path, never the launcher on PATH.
+ */
+describe("the renderer command for a release that is a script", () => {
+  const WINDOWS = { platform: "win32" as const, home: "C:\\Users\\jo" };
+  const DIR = "C:\\Users\\jo\\.local\\bin";
+  test("is the runtime from home and the script in full, which every shell reads", () => {
+    const command = rendererCommand("claude-code", found(DIR), WINDOWS);
+
+    // `~` only in the program's name: Windows PowerShell expands it nowhere else.
+    expect(command).toBe(
+      "~/.local/bin/obrigado-runtime/bun.exe C:/Users/jo/.local/bin/obrigado-runtime/obrigado.js statusline --agent claude-code",
+    );
+    expect(statusLineOwner({ type: "command", command })).toBe("ours");
+  });
+
+  test("quotes the script where the profile has a space in its name, and is still ours", () => {
+    const home = "C:\\Users\\Jo Doe";
+    const command = rendererCommand("claude-code", found(`${home}\\.local\\bin`), {
+      platform: "win32",
+      home,
+    });
+
+    expect(command).toBe(
+      '~/.local/bin/obrigado-runtime/bun.exe "C:/Users/Jo Doe/.local/bin/obrigado-runtime/obrigado.js" statusline --agent claude-code',
+    );
+    expect(statusLineOwner({ type: "command", command })).toBe("ours");
+  });
+
+  test("names it bare where the runtime's own path would need quoting", () => {
+    expect(rendererCommand(undefined, found("D:\\my tools"), WINDOWS)).toBe("obrigado statusline");
+  });
+
+  test("names it bare where the script's path holds what a shell acts on inside quotes", () => {
+    expect(asShellArgument("C:\\Users\\jo\\$dev\\obrigado.js")).toBeNull();
+    expect(asShellArgument("C:\\Users\\jo\\it's\\obrigado.js")).toBeNull();
+    expect(asShellArgument("C:\\Users\\jo\\a`b\\obrigado.js")).toBeNull();
+    expect(
+      rendererCommand(
+        undefined,
+        { ...found(DIR), script: "C:\\Users\\jo\\$dev\\obrigado.js" },
+        WINDOWS,
+      ),
+    ).toBe("obrigado statusline");
+  });
+
+  test("writes a short name's ~ and a folder's brackets as they are", () => {
+    expect(asShellArgument("C:\\Users\\JODOE~1\\AppData\\obrigado.js")).toBe(
+      "C:/Users/JODOE~1/AppData/obrigado.js",
+    );
+    expect(asShellArgument("C:\\Program Files (x86)\\o\\obrigado.js")).toBe(
+      '"C:/Program Files (x86)/o/obrigado.js"',
+    );
+    expect(asShellArgument("C:\\Users\\José\\obrigado.js")).toBe('"C:/Users/José/obrigado.js"');
+  });
+
+  test("is the two paths for a host with no shell, whatever is on PATH", () => {
+    expect(spawnedRendererCommand(found(DIR), WINDOWS)).toBe(
+      "'C:\\Users\\jo\\.local\\bin\\obrigado-runtime\\bun.exe' 'C:\\Users\\jo\\.local\\bin\\obrigado-runtime\\obrigado.js' statusline",
+    );
+  });
+
+  test("is the two paths for Codex, which cannot start the .cmd launcher on PATH", () => {
+    expect(providerArgv(found(DIR))).toEqual([
+      `${DIR}\\obrigado-runtime\\bun.exe`,
+      `${DIR}\\obrigado-runtime\\obrigado.js`,
+      "codex-provider",
+    ]);
   });
 });
 

@@ -48,3 +48,58 @@ export const RELEASE_TARGETS = {
 export function binaryAsset(target: string): string {
   return target.startsWith("windows-") ? `obrigado-${target}.exe` : `obrigado-${target}`;
 }
+
+/**
+ * Windows also gets the CLI as a script, and the Bun that runs it (A56).
+ *
+ * `bun build --compile` writes the code into a copy of Bun, which ends Bun's own Authenticode
+ * signature, and Smart App Control will not run a program that is neither signed nor well known
+ * to Microsoft: it blocked `obrigado.exe` 283 times on one machine, and the line was blank with
+ * no error. Kept apart, the two run there. The runtime is Bun's release, byte for byte, so its
+ * signature holds, and the script is a file that program reads.
+ *
+ * `obrigado-<target>.js` is the script. `obrigado-runtime-<target>.exe` is `bun.exe` out of the
+ * archive `WINDOWS_RUNTIME` names. install.ps1 puts both in `obrigado-runtime` beside the
+ * launchers it writes, and the self-update replaces each when a release changes it.
+ */
+export function bundleAsset(target: string): string {
+  return `obrigado-${target}.js`;
+}
+
+export function runtimeAsset(target: string): string {
+  return `obrigado-runtime-${target}.exe`;
+}
+
+/** Whether a release carries the script and its runtime for `target`, as well as the binary. */
+export function hasRuntime(target: string): target is keyof typeof WINDOWS_RUNTIME.archives {
+  return target in WINDOWS_RUNTIME.archives;
+}
+
+/**
+ * The Bun a Windows release ships, by the archive on Bun's own release and that archive's digest.
+ *
+ * The version is the one this repository builds and tests with (`packageManager`), which
+ * `test/build-binaries.test.ts` holds it to, so the script never meets a Bun it was not tested
+ * on. The digests are written here, not read from Bun's release at build time: an archive
+ * replaced upstream then fails the build instead of going out under our checksums. To move to a
+ * new Bun, change the version and take the two digests from that release's `SHASUMS256.txt`.
+ */
+export const WINDOWS_RUNTIME = {
+  bun: "1.4.2",
+  archives: {
+    "windows-x64": {
+      name: "bun-windows-x64",
+      sha256: "ce4c17497b2f29712a99d3d53f028de28cd42e3bacb8589599e7f000e49b6405",
+    },
+    "windows-arm64": {
+      name: "bun-windows-aarch64",
+      sha256: "a7a16b876a305fd1029c66dbd27007b4f6112ae896532f675878731a21e50cfd",
+    },
+  },
+} as const;
+
+/**
+ * What install.ps1 calls the runtime, in `obrigado-runtime` beside the script, `obrigado.js`. The
+ * self-update replaces a runtime of that name there and no other program (`commands/update.ts`).
+ */
+export const RUNTIME_PROGRAM = "bun.exe";

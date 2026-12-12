@@ -34,7 +34,7 @@ import { existsSync } from "node:fs";
 import { delimiter, join } from "node:path";
 
 import {
-  installedRendererPaths,
+  installedStatuslineArgv,
   parseSponsored,
   statuslineArgv,
   type Sponsored,
@@ -104,12 +104,12 @@ function command(): readonly string[] {
     configured !== undefined && configured.trim().length > 0
       ? configured
       : process.env["OBRIGADO_STATUSLINE_COMMAND"];
-  const argv = statuslineArgv(host(), override);
-  if (argv[0] !== "obrigado" || onPath("obrigado")) return argv;
-  const installed = installedRendererPaths(process.env, process.platform).find((path) =>
-    existsSync(path),
-  );
-  return installed === undefined ? argv : [installed, ...argv.slice(1)];
+  return installedStatuslineArgv(statuslineArgv(host(), override), {
+    env: process.env,
+    platform: process.platform,
+    exists: existsSync,
+    onPath,
+  });
 }
 
 /**

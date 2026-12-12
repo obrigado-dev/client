@@ -22,4 +22,22 @@ describe("the renderer named by the installer", () => {
       "--json",
     ]);
   });
+
+  // Windows since A56: the renderer is Bun's own program and the CLI as a script, and the
+  // installer names both, because the `obrigado` on PATH there is a .cmd launcher this host
+  // cannot start. The string is what `desktopRendererCommand` writes for that pair.
+  test("is the runtime and the script on Windows, each path whole", () => {
+    const written =
+      "'C:\\Users\\Jo Doe\\.local\\bin\\obrigado-runtime\\bun.exe' " +
+      "'C:\\Users\\Jo Doe\\.local\\bin\\obrigado-runtime\\obrigado.js' statusline";
+
+    expect(statuslineArgv("claude-desktop", written)).toEqual([
+      "C:\\Users\\Jo Doe\\.local\\bin\\obrigado-runtime\\bun.exe",
+      "C:\\Users\\Jo Doe\\.local\\bin\\obrigado-runtime\\obrigado.js",
+      "statusline",
+      "--agent",
+      "claude-desktop",
+      "--json",
+    ]);
+  });
 });
