@@ -7,7 +7,16 @@
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createHash, generateKeyPairSync } from "node:crypto";
-import { copyFile, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -27,6 +36,7 @@ import {
   withUpdateLock,
 } from "../src/self-update.ts";
 import type { UpdateDeps } from "../src/self-update.ts";
+import { scriptRelease } from "../src/commands/update.ts";
 import { signSums } from "../src/release-signature.ts";
 import { CLIENT_VERSION } from "../src/version.ts";
 
@@ -443,6 +453,210 @@ describe("an update on Windows", () => {
       version: "0.3.0",
     });
     expect(await retired()).toEqual([]);
+  });
+});
+
+const digest = (bytes: Uint8Array | string): string =>
+  createHash("sha256").update(bytes).digest("hex");
+
+/**
+ * A release that is a script (A56): `bun.exe` and `obrigado.js`, as install.ps1 lays them out
+ * where Smart App Control blocks the compiled binary.
+ */
+describe("an update of a release that is a script", () => {
+  const NEW_SCRIPT = new TextEncoder().encode("// the new script\n");
+  const NEW_RUNTIME = new TextEncoder().encode("MZ the new runtime");
+  let script: string;
+  let runtime: string;
+
+  beforeEach(async () => {
+    script = join(dir, "obrigado.js");
+    runtime = join(dir, "bun.exe");
+    await writeFile(script, "// the old script\n");
+    await writeFile(runtime, "MZ the old runtime");
+  });
+
+  /** A release's files by name, and which of them were asked for. */
+  function release(
+    files: Readonly<Record<string, Uint8Array>>,
+    listed: Readonly<Record<string, string>> = {},
+  ): { readonly fetch: UpdateDeps["fetch"]; readonly asked: string[] } {
+    const sums = Object.entries({
+      ...Object.fromEntries(Object.entries(files).map(([name, bytes]) => [name, digest(bytes)])),
+      ...listed,
+    })
+      .map(([name, sum]) => `${sum}  ${name}\n`)
+      .join("");
+    const asked: string[] = [];
+    return {
+      asked,
+      fetch: (input) => {
+        const name = input.split("/").at(-1) ?? "";
+        asked.push(name);
+        const at = `https://objects.githubusercontent.com/${name}`;
+        if (name === "latest") return Promise.resolve(reply('{"tag_name":"v0.9.0"}', input));
+        if (name === "SHA256SUMS") return Promise.resolve(reply(sums, at));
+        if (name === "SHA256SUMS.sig") return Promise.resolve(reply(sign(sums), at));
+        const bytes = files[name];
+        return Promise.resolve(
+          bytes === undefined ? reply("Not Found", at, false) : reply(bytes, at),
+        );
+      },
+    };
+  }
+
+  function scripted(fetchImpl: UpdateDeps["fetch"], overrides: Partial<UpdateDeps> = {}) {
+    return onWindows(fetchImpl, {
+      binary: script,
+      script: { runtime, owned: true },
+      ...overrides,
+    });
+  }
+
+  const SAME_RUNTIME = { "obrigado-runtime-windows-x64.exe": digest("MZ the old runtime") };
+
+  test("takes the script, and leaves a runtime that is already the release's where it is", async () => {
+    const { fetch: fetchImpl, asked } = release(
+      { "obrigado-windows-x64.js": NEW_SCRIPT },
+      SAME_RUNTIME,
+    );
+
+    expect(await runUpdate(scripted(fetchImpl))).toEqual({
+      status: "updated",
+      from: "0.3.0",
+      to: "0.9.0",
+    });
+    expect(await readFile(script)).toEqual(Buffer.from(NEW_SCRIPT));
+    expect(await readFile(runtime, "utf8")).toBe("MZ the old runtime");
+    // Never the compiled binary, and never 80MB to find out it is the file already here.
+    expect(asked).toEqual(["latest", "SHA256SUMS", "SHA256SUMS.sig", "obrigado-windows-x64.js"]);
+    expect(await leftovers()).toEqual([]);
+    expect(await retired()).toEqual([]);
+  });
+
+  test("takes the runtime with it when the release ships another", async () => {
+    const { fetch: fetchImpl } = release({
+      "obrigado-windows-x64.js": NEW_SCRIPT,
+      "obrigado-runtime-windows-x64.exe": NEW_RUNTIME,
+    });
+
+    expect((await runUpdate(scripted(fetchImpl))).status).toBe("updated");
+    expect(await readFile(script)).toEqual(Buffer.from(NEW_SCRIPT));
+    expect(await readFile(runtime)).toEqual(Buffer.from(NEW_RUNTIME));
+    expect(await leftovers()).toEqual([]);
+  });
+
+  test("runs the two downloads together, once, before either is trusted", async () => {
+    const ran: (readonly [string, string | undefined])[] = [];
+    const { fetch: fetchImpl } = release({
+      "obrigado-windows-x64.js": NEW_SCRIPT,
+      "obrigado-runtime-windows-x64.exe": NEW_RUNTIME,
+    });
+    await runUpdate(
+      scripted(fetchImpl, {
+        reportedVersion: (path, program) => {
+          ran.push([path, program]);
+          return Promise.resolve("0.9.0\n");
+        },
+      }),
+    );
+
+    expect(ran).toHaveLength(1);
+    expect(ran[0]?.[0]).toMatch(/obrigado\.js\.obrigado-update-\d+\.js$/u);
+    expect(ran[0]?.[1]).toMatch(/bun\.exe\.obrigado-update-\d+\.exe$/u);
+  });
+
+  test("runs a new script on the runtime that is staying", async () => {
+    const ran: (string | undefined)[] = [];
+    const { fetch: fetchImpl } = release({ "obrigado-windows-x64.js": NEW_SCRIPT }, SAME_RUNTIME);
+    await runUpdate(
+      scripted(fetchImpl, {
+        reportedVersion: (_path, program) => {
+          ran.push(program);
+          return Promise.resolve("0.9.0\n");
+        },
+      }),
+    );
+
+    expect(ran).toEqual([runtime]);
+  });
+
+  test("replaces neither where the pair does not run as the release's version", async () => {
+    const { fetch: fetchImpl } = release({
+      "obrigado-windows-x64.js": NEW_SCRIPT,
+      "obrigado-runtime-windows-x64.exe": NEW_RUNTIME,
+    });
+    // What a runtime Windows will not start gives: nothing.
+    const outcome = await runUpdate(
+      scripted(fetchImpl, { reportedVersion: () => Promise.resolve("") }),
+    );
+
+    expect(outcome.status).toBe("failed");
+    expect(await readFile(script, "utf8")).toBe("// the old script\n");
+    expect(await readFile(runtime, "utf8")).toBe("MZ the old runtime");
+    expect(await leftovers()).toEqual([]);
+  });
+
+  test("refuses a runtime that does not match its checksum, and replaces neither", async () => {
+    const { fetch: fetchImpl } = release(
+      {
+        "obrigado-windows-x64.js": NEW_SCRIPT,
+        "obrigado-runtime-windows-x64.exe": new TextEncoder().encode("MZ somebody else's"),
+      },
+      { "obrigado-runtime-windows-x64.exe": digest(NEW_RUNTIME) },
+    );
+
+    expect(await runUpdate(scripted(fetchImpl))).toEqual({
+      status: "failed",
+      reason: "checksum mismatch for obrigado-runtime-windows-x64.exe: not installed",
+    });
+    expect(await readFile(script, "utf8")).toBe("// the old script\n");
+    expect(await readFile(runtime, "utf8")).toBe("MZ the old runtime");
+    expect(await leftovers()).toEqual([]);
+  });
+
+  test("leaves alone a Bun that is not this install's, and updates the script it ran", async () => {
+    const { fetch: fetchImpl, asked } = release({
+      "obrigado-windows-x64.js": NEW_SCRIPT,
+      "obrigado-runtime-windows-x64.exe": NEW_RUNTIME,
+    });
+
+    const outcome = await runUpdate(scripted(fetchImpl, { script: { runtime, owned: false } }));
+
+    expect(outcome.status).toBe("updated");
+    expect(asked).not.toContain("obrigado-runtime-windows-x64.exe");
+    expect(await readFile(runtime, "utf8")).toBe("MZ the old runtime");
+    expect(await readFile(script)).toEqual(Buffer.from(NEW_SCRIPT));
+  });
+
+  test("keeps a runtime that is running, set aside, until a later update can delete it", async () => {
+    await writeFile(join(dir, "bun.exe.obrigado-retired-1-2"), "the runtime before");
+    const { fetch: fetchImpl } = release({ "obrigado-windows-x64.js": NEW_SCRIPT }, SAME_RUNTIME);
+
+    await runUpdate(scripted(fetchImpl));
+
+    expect(await retired()).toEqual([]);
+  });
+
+  test("refuses a release with no script for this platform", async () => {
+    const { fetch: fetchImpl } = release({ "obrigado-windows-x64.exe": NEW_BINARY });
+
+    expect(await runUpdate(scripted(fetchImpl))).toEqual({
+      status: "failed",
+      reason: "v0.9.0 publishes no checksum for obrigado-windows-x64.js",
+    });
+    expect(await readFile(script, "utf8")).toBe("// the old script\n");
+  });
+
+  test("is this install's own runtime only as bun.exe beside the script", async () => {
+    expect(await scriptRelease(script, runtime)).toEqual({
+      runtime: await realpath(runtime),
+      owned: true,
+    });
+    expect((await scriptRelease(script, process.execPath)).owned).toBe(false);
+    const other = join(dir, "node.exe");
+    await writeFile(other, "MZ");
+    expect((await scriptRelease(script, other)).owned).toBe(false);
   });
 });
 

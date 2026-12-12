@@ -25,11 +25,28 @@
  * would put a shim on PATH that runs the launcher with `/bin/sh` (`scripts/npm-packages.ts`).
  * `--windows-hide-console` is not used. It would make a program with no console, whose output a
  * terminal never shows, and the hosts that start the renderer hide its window themselves.
+ *
+ * Since A56 each Windows target is built a second way, and that is the one install.ps1 installs:
+ * the CLI as one script, `obrigado-<target>.js`, and beside it `obrigado-runtime-<target>.exe`,
+ * the `bun.exe` from Bun's own release of the version this was built with. Compiling writes the
+ * code into a copy of Bun and ends Bun's Authenticode signature, so Smart App Control blocks
+ * the result; Bun's own file keeps its signature and runs. `release.ts` has the names and the
+ * archives' digests. The compiled `.exe` is still published, for the installs that update
+ * themselves from it and for install.sh under Git Bash.
  */
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
-import { binaryAsset, RELEASE_DEFINES, RELEASE_TARGETS } from "../packages/client/src/release.ts";
+import {
+  binaryAsset,
+  bundleAsset,
+  hasRuntime,
+  RELEASE_DEFINES,
+  RELEASE_TARGETS,
+  runtimeAsset,
+  WINDOWS_RUNTIME,
+} from "../packages/client/src/release.ts";
+import { bundleArgs, unzipEntry } from "../packages/client/src/windows-runtime.ts";
 
 /** The platforms, by the name each release binary is built as (`release.ts`). */
 export const TARGETS = RELEASE_TARGETS;
@@ -58,6 +75,24 @@ export function compileArgs(name: string, target: string, outfile: string): stri
     outfile,
   ];
 }
+
+/** Bun's own `bun.exe` for a Windows target: downloaded, held to the digest in `release.ts`. */
+async function runtime(target: keyof typeof WINDOWS_RUNTIME.archives): Promise<Uint8Array> {
+  const { name, sha256 } = WINDOWS_RUNTIME.archives[target];
+  const url = `https://github.com/oven-sh/bun/releases/download/bun-v${WINDOWS_RUNTIME.bun}/${name}.zip`;
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`could not download ${url}: ${response.status}`);
+  const archive = new Uint8Array(await response.arrayBuffer());
+  const digest = createHash("sha256").update(archive).digest("hex");
+  if (digest !== sha256) {
+    throw new Error(
+      `${name}.zip is ${digest}, and release.ts expects ${sha256}: not shipped. ` +
+        "After a Bun upgrade, take the new digests from that release's SHASUMS256.txt.",
+    );
+  }
+  return unzipEntry(archive, "/bun.exe");
+}
+
 export const OUT_DIR = "dist/binaries";
 
 /** `sha256  filename`, the format `sha256sum -c` reads. */
@@ -65,13 +100,12 @@ export function checksumLine(digest: string, name: string): string {
   return `${digest}  ${name}`;
 }
 
-/* Synchronous throughout, and deliberately: each target shells out to `bun build --compile`
-   via `spawnSync`, so the loop is sequential whatever the file APIs look like. Async reads
-   here would only be async in appearance.
+/* One target after another, and deliberately: each shells out to `bun build --compile` via
+   `spawnSync`, so the loop is sequential whatever the file APIs look like.
 
    Every target, or only those named: `bun scripts/build-binaries.ts windows-x64` is how CI's
    Windows job builds the one it runs (A46). A release builds them all. */
-function main(only: readonly string[]): void {
+async function main(only: readonly string[]): Promise<void> {
   const unknown = only.filter((name) => !(name in TARGETS));
   if (unknown.length > 0) throw new Error(`no such target: ${unknown.join(", ")}`);
   rmSync(OUT_DIR, { recursive: true, force: true });
@@ -92,12 +126,30 @@ function main(only: readonly string[]): void {
     const bytes = readFileSync(outfile);
     sums.push(checksumLine(createHash("sha256").update(bytes).digest("hex"), binaryAsset(name)));
     process.stdout.write(`  ${name.padEnd(16)} ${(bytes.byteLength / 1e6).toFixed(1)}MB\n`);
+
+    if (!hasRuntime(name)) continue;
+    const script = `${OUT_DIR}/${bundleAsset(name)}`;
+    const bundled = Bun.spawnSync(bundleArgs(name, ENTRY, script));
+    if (bundled.exitCode !== 0) {
+      process.stderr.write(bundled.stderr.toString());
+      throw new Error(`failed to bundle ${name}`);
+    }
+    // oxlint-disable-next-line eslint/no-await-in-loop -- two targets, one download each
+    const program = await runtime(name);
+    writeFileSync(`${OUT_DIR}/${runtimeAsset(name)}`, program);
+    for (const [asset, body] of [
+      [bundleAsset(name), readFileSync(script)],
+      [runtimeAsset(name), program],
+    ] as const) {
+      sums.push(checksumLine(createHash("sha256").update(body).digest("hex"), asset));
+      process.stdout.write(`  ${asset.padEnd(34)} ${(body.byteLength / 1e6).toFixed(1)}MB\n`);
+    }
   }
 
   // One file rather than one per binary: `install.sh` fetches it once and greps the line it
   // needs, so a release has a single checksum artifact to publish and to be audited against.
   writeFileSync(`${OUT_DIR}/SHA256SUMS`, `${sums.join("\n")}\n`);
-  process.stdout.write(`\nwrote ${sums.length} binaries and SHA256SUMS to ${OUT_DIR}\n`);
+  process.stdout.write(`\nwrote ${sums.length} files and SHA256SUMS to ${OUT_DIR}\n`);
 }
 
-if (import.meta.main) main(process.argv.slice(2));
+if (import.meta.main) await main(process.argv.slice(2));

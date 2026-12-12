@@ -96,6 +96,19 @@ out (`NOT_ON_NPM` in `npm-packages.ts`). CI's `windows` job runs the Windows-fac
 and drives the x64 build the way Claude Code does (`scripts/windows-smoke.ps1`), so a change to how
 the CLI spawns, renames or writes a path should be watched there before a tag.
 
+Windows as a script (A56): the same run also builds each Windows target as `obrigado-<target>.js`
+and `obrigado-runtime-<target>.exe`, and that pair is what install.ps1 installs. The compiled
+`.exe` is Bun with the code written into it, which ends Bun's Authenticode signature, and Smart App
+Control blocks a program that has none: the line is blank and nothing says why. The runtime is
+`bun.exe` from Bun's own release, byte for byte, so it keeps Bun's signature and runs there. Its
+version and its archives' digests are in `packages/client/src/release.ts` (`WINDOWS_RUNTIME`), and
+`build-binaries.test.ts` holds the version to `packageManager`: **a Bun upgrade changes all three
+together**, the digests from that Bun release's `SHASUMS256.txt`. The self-update replaces the
+script, and the runtime with it when a release ships another (`script-update.ts`). A host is given
+the two by path (`renderer-command.ts`, `self.ts`); the `obrigado.cmd` on PATH is for a person's
+shell. CI's `windows` job checks that Windows calls the runtime's signature valid, then drives the
+pair as it drives the compiled binary.
+
 Bump `packages/client/package.json` and `CLIENT_VERSION` in `packages/client/src/version.ts`
 together first (`version.test.ts` fails if they disagree). `release.yml` refuses a tag that is
 not `v` plus that version, and refuses `0.0.0`. The version is how the server knows what an

@@ -24,6 +24,15 @@
  * Only a release binary does any of this: `scripts/build-binaries.ts` compiles in which asset it
  * is, and a checkout, or anybody else's build, has no such name and never tries.
  *
+ * ## A release that is a script (A56)
+ *
+ * Where Smart App Control is on, Windows runs Bun's own signed `bun.exe` on `obrigado.js`, and a
+ * release publishes both (`release.ts`). The script is what an update replaces, by the same
+ * steps. The runtime is replaced with it when the release's is a different file, which is when a
+ * release moves to a new Bun: the pair is run once together before either is trusted, so a script
+ * is never left with a runtime it was not tested on, nor swapped in under one Windows will not
+ * start.
+ *
  * ## What it sends
  *
  * The requests install.sh makes, to GitHub, and nothing else: no install key, no project, and no
@@ -40,10 +49,20 @@ import { ensureDir, OBRIGADO_DIR, opencodeIntegration, piIntegration } from "./c
 import type { ClientConfig } from "./config.ts";
 import { repairOpenCodePlugin } from "./opencode-plugin.ts";
 import { installPiExtension } from "./pi-extension.ts";
-import { isNewer, latestReleaseTag, REPO, verifiedAsset } from "./release-assets.ts";
+import {
+  checksumFor,
+  isNewer,
+  latestReleaseTag,
+  parseVersion,
+  REPO,
+  verifiedAsset,
+} from "./release-assets.ts";
 import type { ReleaseDeps } from "./release-assets.ts";
 import type { PiHost } from "./pi-extension.ts";
 import { binaryAsset } from "./release.ts";
+import { updateScript } from "./script-update.ts";
+import type { ScriptRelease } from "./script-update.ts";
+import { selfArgv } from "./self.ts";
 import { CLIENT_VERSION } from "./version.ts";
 
 /** Compiled in by `scripts/build-binaries.ts` (`release.ts`); undeclared everywhere else. */
@@ -91,7 +110,8 @@ async function writeUpdateState(state: UpdateState, path = UPDATE_PATH): Promise
 
 // Moved to `release-assets.ts` with the rest of a release's reading, and still exported here
 // for the callers that read them as the update's own.
-export { checksumFor, isNewer, parseVersion } from "./release-assets.ts";
+export { checksumFor, isNewer, parseVersion };
+export type { ScriptRelease };
 
 /** Whether this install updates itself: a release binary, installed, and not turned off. */
 export function updatesItself(
@@ -140,7 +160,8 @@ export async function scheduleUpdate(
 function startBackgroundUpdate(): void {
   // Detached, inheriting nothing: a host reads the render's stdout to its end, and a child that
   // held it open would hold the line up for as long as a download takes.
-  const child = spawn(process.execPath, ["update", "--background"], {
+  const [program = process.execPath, ...script] = selfArgv();
+  const child = spawn(program, [...script, "update", "--background"], {
     detached: true,
     stdio: "ignore",
     // Windows would otherwise open a console window for it, in front of the editor (A46).
@@ -152,10 +173,12 @@ function startBackgroundUpdate(): void {
 export interface UpdateDeps extends ReleaseDeps {
   /** The release target this binary is, `darwin-arm64` and the like. */
   readonly target: string;
-  /** The file to replace: this binary, through any symlink. */
+  /** The file to replace: this binary, through any symlink, or the script a release is (A56). */
   readonly binary: string;
-  /** What a binary prints for `obrigado version`. */
-  readonly reportedVersion: (path: string) => Promise<string>;
+  /** What a binary prints for `obrigado version`, or a script run by `runtime`. */
+  readonly reportedVersion: (path: string, runtime?: string) => Promise<string>;
+  /** Set where the release is a script (A56): the program that runs it. */
+  readonly script?: ScriptRelease;
   readonly now?: () => number;
   readonly statePath?: string;
   /** The system the binary runs on, which decides how it is replaced; this one's when not given. */
@@ -181,12 +204,19 @@ export async function runUpdate(deps: UpdateDeps): Promise<UpdateOutcome> {
   const windows = (deps.platform ?? process.platform) === "win32";
   const move = deps.rename ?? rename;
   if (windows) await sweepRetired(deps.binary);
+  if (windows && deps.script?.owned === true) await sweepRetired(deps.script.runtime);
 
   const latest = await latestReleaseTag(deps);
   if (latest === null) return failed("could not read the latest release from GitHub");
   if (!isNewer(latest, deps.current)) return { status: "current", version: deps.current };
 
   const version = latest.replace(/^v/u, "");
+  if (deps.script !== undefined) {
+    const swap = (staged: string, into: string): Promise<void> =>
+      windows ? replaceRunning(staged, into, move) : move(staged, into);
+    const reason = await updateScript(deps, deps.script, latest, version, swap);
+    return reason === null ? recordUpdate(deps, version) : failed(reason);
+  }
   const fetched = await verifiedAsset(deps, latest, binaryAsset(deps.target));
   if (!fetched.ok) return failed(fetched.reason);
   const { bytes } = fetched;
@@ -209,6 +239,10 @@ export async function runUpdate(deps: UpdateDeps): Promise<UpdateOutcome> {
     await rm(staged, { force: true });
   }
 
+  return recordUpdate(deps, version);
+}
+
+async function recordUpdate(deps: UpdateDeps, version: string): Promise<UpdateOutcome> {
   const now = (deps.now ?? Date.now)();
   const state = await readUpdateState(deps.statePath);
   await writeUpdateState({ ...state, updated_to: version, updated_at: now }, deps.statePath);
