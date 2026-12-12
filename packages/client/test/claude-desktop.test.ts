@@ -277,4 +277,18 @@ describe("the renderer the app is given", () => {
       desktopRendererCommand(["C:\\Users\\Jo Doe\\.local\\bin\\obrigado.exe", "statusline"]),
     ).toBe("'C:\\Users\\Jo Doe\\.local\\bin\\obrigado.exe' statusline");
   });
+
+  // A56: the same string `renderer.test.ts` in the mod splits back into these two paths.
+  test("names the runtime and the script where the release is a script", () => {
+    expect(
+      desktopRendererCommand([
+        "C:\\Users\\Jo Doe\\.local\\bin\\obrigado-runtime\\bun.exe",
+        "C:\\Users\\Jo Doe\\.local\\bin\\obrigado-runtime\\obrigado.js",
+        "statusline",
+      ]),
+    ).toBe(
+      "'C:\\Users\\Jo Doe\\.local\\bin\\obrigado-runtime\\bun.exe' " +
+        "'C:\\Users\\Jo Doe\\.local\\bin\\obrigado-runtime\\obrigado.js' statusline",
+    );
+  });
 });
