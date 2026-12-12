@@ -98,8 +98,8 @@ export const WINDOWS_RUNTIME = {
   },
 } as const;
 
-/** Where the script and its runtime sit, under the folder the launchers are in (install.ps1). */
-export const RUNTIME_DIR = "obrigado-runtime";
-/** What they are called there. The script's name is how a host's command is known for ours. */
+/**
+ * What install.ps1 calls the runtime, in `obrigado-runtime` beside the script, `obrigado.js`. The
+ * self-update replaces a runtime of that name there and no other program (`commands/update.ts`).
+ */
 export const RUNTIME_PROGRAM = "bun.exe";
-export const RUNTIME_SCRIPT = "obrigado.js";
