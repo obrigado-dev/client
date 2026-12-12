@@ -83,7 +83,8 @@ export function isOurStatusLine(value?: unknown): boolean {
    * `statuslines` do not count as ours.
    */
   // `obrigado.exe` is the binary's name on Windows, and the path before it may be one (A46).
-  const installedCli = /(?<![\w-])obrigado(?:\.exe)?\s+statusline(?![\w-])/iu.test(command);
+  // `obrigado.js` is a release script's (A56), and the quote after it closes a path with a space.
+  const installedCli = /(?<![\w-])obrigado(?:\.exe|\.js"?)?\s+statusline(?![\w-])/iu.test(command);
   const sourceCli = /[/\\]packages[/\\]client[/\\]src[/\\]cli\.ts\s+statusline(?![\w-])/iu.test(
     command,
   );
@@ -106,21 +107,32 @@ export function statusLineOwner(value?: unknown): StatusLineOwner {
   // `isOurStatusLine` only says yes to an entry whose command is a string.
   const command = (value as StatusLineEntry).command ?? "";
   /*
-   * Ours alone means the command IS one of the two forms install writes, from its first word:
-   * `obrigado statusline …` by name or path, or `<bun> …/packages/client/src/cli.ts statusline …`.
+   * Ours alone means the command IS one of the forms install writes, from its first word:
+   * `obrigado statusline …` by name or path, `<bun> …/packages/client/src/cli.ts statusline …`,
+   * or `<bun> …/obrigado.js statusline …`, a release script (A56).
    *
    * Quoting, chaining, piping, redirection, substitution and a second line are each a way for
    * a command of the developer's to run around ours, so any one of them makes the entry
    * theirs. Ruling them out first is also what keeps the patterns below honest: past that
    * check, `\S` and `.` cannot carry a second command.
+   *
+   * One quoted form is ours, and it is matched whole before that rule: a release script whose
+   * path has a space in it, in double quotes, which is the only way to write one
+   * (`asShellArgument`). Nothing inside those quotes ends them or starts a substitution, and
+   * nothing outside them is anything but our own words.
    */
+  const quotedScript =
+    /^\s*[^\s'"`$;&|<>()]*bun(?:\.exe)?\s+"[^'"`$\\;&|<>\n]*\/obrigado\.js"\s+statusline(?:\s[^'"`$;&|<>()\n]*)?$/iu;
+  if (quotedScript.test(command)) return "ours";
   if (/['"`;&|<>()\n]/u.test(command)) return "nested";
   const installedCli = /^\s*(?:\S*[/\\])?obrigado(?:\.exe)?\s+statusline(?:\s.*)?$/iu.test(command);
   const sourceCli =
     /^\s*(?:\S*[/\\])?bun(?:\.exe)?\s+\S*[/\\]packages[/\\]client[/\\]src[/\\]cli\.ts\s+statusline(?:\s.*)?$/iu.test(
       command,
     );
-  return installedCli || sourceCli ? "ours" : "nested";
+  const scriptCli =
+    /^\s*(?:\S*[/\\])?bun(?:\.exe)?\s+\S*[/\\]obrigado\.js\s+statusline(?:\s.*)?$/iu.test(command);
+  return installedCli || sourceCli || scriptCli ? "ours" : "nested";
 }
 
 export async function readSettings(path = CLAUDE_SETTINGS_PATH): Promise<SettingsObject | null> {

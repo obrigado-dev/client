@@ -98,19 +98,64 @@ export async function verifiedAsset(
   from?: string,
 ): Promise<VerifiedAsset> {
   const base = `https://github.com/${REPO}/releases/download/${tag}`;
-  const [bytes, sums, signature] = await Promise.all([
+  const [bytes, sums] = await Promise.all([
     download(deps, from ?? `${base}/${asset}`),
+    verifiedSums(deps, tag),
+  ]);
+  if (bytes === null || (!sums.ok && sums.missing)) {
+    return { ok: false, reason: `could not download ${tag}` };
+  }
+  if (!sums.ok) return { ok: false, reason: sums.reason };
+  return checked(bytes, sums.sums, tag, asset);
+}
+
+export type VerifiedSums =
+  | { readonly ok: true; readonly sums: string }
+  | { readonly ok: false; readonly reason: string; readonly missing: boolean };
+
+/**
+ * Release `tag`'s SHA256SUMS, once their signature has been checked, as text.
+ *
+ * For an update that takes more than one file from a release, a script and the program that runs
+ * it (A56): the checksums are read once, and say whether the second file is needed at all.
+ */
+export async function verifiedSums(deps: ReleaseDeps, tag: string): Promise<VerifiedSums> {
+  const base = `https://github.com/${REPO}/releases/download/${tag}`;
+  const [sums, signature] = await Promise.all([
     download(deps, `${base}/SHA256SUMS`),
     download(deps, `${base}/${SIGNATURE_ASSET}`),
   ]);
-  if (bytes === null || sums === null) return { ok: false, reason: `could not download ${tag}` };
+  if (sums === null) return { ok: false, reason: `could not download ${tag}`, missing: true };
   // The checksums are only as good as their signature: they arrive from the same release as the
   // file they describe, so unsigned they would vouch for whatever was published.
   if (signature === null || !verifySums(sums, new TextDecoder().decode(signature), deps.keys)) {
-    return { ok: false, reason: `${tag} is not signed by a release key: not installed` };
+    const reason = `${tag} is not signed by a release key: not installed`;
+    return { ok: false, reason, missing: false };
   }
+  return { ok: true, sums: new TextDecoder().decode(sums) };
+}
 
-  const expected = checksumFor(new TextDecoder().decode(sums), asset);
+/** `asset` from release `tag`, matched against checksums `verifiedSums` has already vouched for. */
+export async function assetAgainst(
+  deps: ReleaseDeps,
+  tag: string,
+  asset: string,
+  sums: string,
+): Promise<VerifiedAsset> {
+  // Asked first: a release that does not list the file is not asked for 80MB of it.
+  if (checksumFor(sums, asset) === null) {
+    return { ok: false, reason: `${tag} publishes no checksum for ${asset}` };
+  }
+  const bytes = await download(
+    deps,
+    `https://github.com/${REPO}/releases/download/${tag}/${asset}`,
+  );
+  if (bytes === null) return { ok: false, reason: `could not download ${asset} from ${tag}` };
+  return checked(bytes, sums, tag, asset);
+}
+
+function checked(bytes: Uint8Array, sums: string, tag: string, asset: string): VerifiedAsset {
+  const expected = checksumFor(sums, asset);
   if (expected === null) return { ok: false, reason: `${tag} publishes no checksum for ${asset}` };
   if (createHash("sha256").update(bytes).digest("hex") !== expected) {
     return { ok: false, reason: `checksum mismatch for ${asset}: not installed` };

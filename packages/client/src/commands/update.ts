@@ -6,15 +6,22 @@
  * Either way it is the same `runUpdate`, behind the same lock.
  */
 import { realpath } from "node:fs/promises";
+import { basename, dirname } from "node:path";
 
 import { readConfig } from "../config.ts";
+import { RUNTIME_PROGRAM } from "../release.ts";
+import { releaseScript } from "../self.ts";
 import { releaseTarget, runUpdate, withUpdateLock } from "../self-update.ts";
+import type { ScriptRelease } from "../self-update.ts";
 import { CLIENT_VERSION } from "../version.ts";
 import { refreshEditors } from "./install-editors.ts";
 
-/** What a downloaded binary says it is, for `runUpdate` to check before swapping it in. */
-async function reportedVersion(path: string): Promise<string> {
-  const proc = Bun.spawn([path, "version"], {
+/**
+ * What a downloaded binary says it is, for `runUpdate` to check before swapping it in. A script
+ * (A56) is asked through the runtime it will run on.
+ */
+async function reportedVersion(path: string, runtime?: string): Promise<string> {
+  const proc = Bun.spawn([...(runtime === undefined ? [] : [runtime]), path, "version"], {
     stdin: "ignore",
     stdout: "pipe",
     stderr: "ignore",
@@ -25,6 +32,23 @@ async function reportedVersion(path: string): Promise<string> {
   const out = await new Response(proc.stdout).text();
   await proc.exited;
   return out;
+}
+
+/**
+ * The program running a release script (A56), and whether it is this install's to replace: the
+ * `bun.exe` in the script's own folder, where install.ps1 puts the two. A script somebody runs
+ * with their own Bun updates alone, and leaves that Bun as it found it.
+ */
+export async function scriptRelease(
+  script: string,
+  program = process.execPath,
+): Promise<ScriptRelease> {
+  const [runtime, beside] = await Promise.all(
+    [program, script].map((path) => realpath(path).catch(() => path)),
+  );
+  if (runtime === undefined || beside === undefined) return { runtime: program, owned: false };
+  const together = dirname(runtime).toLowerCase() === dirname(beside).toLowerCase();
+  return { runtime, owned: together && basename(runtime).toLowerCase() === RUNTIME_PROGRAM };
 }
 
 export async function update(argv: readonly string[]): Promise<number> {
@@ -42,12 +66,15 @@ export async function update(argv: readonly string[]): Promise<number> {
   }
 
   const outcome = await withUpdateLock(async () => {
+    const script = releaseScript();
+    const binary = await realpath(script ?? process.execPath);
     const updated = await runUpdate({
       fetch: (input, init) => fetch(input, init),
       target,
       current: CLIENT_VERSION,
-      binary: await realpath(process.execPath),
+      binary,
       reportedVersion,
+      ...(script === null ? {} : { script: await scriptRelease(binary) }),
     });
     // A sideloaded extension does not update itself (A40): the newest release's goes in after the
     // binary, in each editor this install put it in, and is skipped where it is already current.

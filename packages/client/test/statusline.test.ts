@@ -352,6 +352,15 @@ describe("telling our entry from a command that runs it", () => {
       "a Windows checkout",
       "~/.bun/bin/bun.exe ~/code/client/packages/client/src/cli.ts statusline",
     ],
+    // A release that is a script (A56): Bun's signed runtime, and `obrigado.js` beside it.
+    [
+      "a Windows release script",
+      "~/.local/bin/obrigado-runtime/bun.exe C:/Users/jo/.local/bin/obrigado-runtime/obrigado.js statusline --agent claude-code",
+    ],
+    [
+      "a Windows release script under a profile with a space in its name",
+      '~/.local/bin/obrigado-runtime/bun.exe "C:/Users/Jo Doe/.local/bin/obrigado-runtime/obrigado.js" statusline --agent claude-code',
+    ],
   ] as const;
 
   for (const [name, command] of ours) {
@@ -369,6 +378,23 @@ describe("telling our entry from a command that runs it", () => {
     ["ours with a second command after it", "obrigado statusline; something-else"],
     ["ours with a second command on the next line", "obrigado statusline\nsomething-else"],
     ["ours piped into something else", "obrigado statusline | tee /tmp/line"],
+    // The one quoted form that is ours is a script's path and nothing else (A56).
+    [
+      "a release script with a second command inside its quotes",
+      'bun.exe "C:/x/$(calc)/obrigado.js" statusline',
+    ],
+    [
+      "a release script with a second command after it",
+      'bun.exe "C:/Users/Jo Doe/obrigado.js" statusline; calc',
+    ],
+    [
+      "a release script given a quoted argument of the developer's",
+      'bun.exe "C:/Users/Jo Doe/obrigado.js" statusline --agent "x y"',
+    ],
+    [
+      "a release script run by a quoted program",
+      '"C:/my tools/bun.exe" "C:/Users/Jo Doe/obrigado.js" statusline',
+    ],
   ] as const;
 
   for (const [name, command] of nested) {
