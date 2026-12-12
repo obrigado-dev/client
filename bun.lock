@@ -30,7 +30,7 @@
     },
     "packages/client": {
       "name": "@obrigado/client",
-      "version": "0.3.22",
+      "version": "0.3.23",
       "bin": {
         "obrigado": "./src/cli.ts",
       },
@@ -42,7 +42,7 @@
     },
     "packages/opencode-plugin": {
       "name": "@obrigado/opencode-plugin",
-      "version": "0.4.3",
+      "version": "0.4.4",
       "dependencies": {
         "@obrigado/surface": "workspace:*",
       },
@@ -82,7 +82,7 @@
     },
     "packages/surface": {
       "name": "@obrigado/surface",
-      "version": "0.4.0",
+      "version": "0.4.1",
     },
     "packages/vscode-extension": {
       "name": "obrigado-vscode",
